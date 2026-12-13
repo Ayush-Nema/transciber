@@ -26,7 +26,6 @@ class Platform(str, enum.Enum):
 class ASRProvider(str, enum.Enum):
     OPENAI = "openai"
     DOCKER = "docker"
-    HUGGINGFACE = "huggingface"
 
 
 class TranscriptionJob(Base):

@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from backend.services.video_service import probe_duration
+
 
 async def transcribe_chunked(
     transcribe_fn: Callable[..., Awaitable[dict]],
@@ -37,8 +39,12 @@ async def transcribe_chunked(
                 }
             )
 
-        if result.get("segments"):
-            time_offset += result["segments"][-1]["end"]
+        # Advance by the chunk's real length; the last segment's end time
+        # under-counts trailing silence and is missing for segment-less chunks.
+        chunk_duration = await probe_duration(chunk_path)
+        if chunk_duration is None and result.get("segments"):
+            chunk_duration = result["segments"][-1]["end"]
+        time_offset += chunk_duration or 0.0
 
     if on_progress:
         await on_progress(100, f"All chunks transcribed via {provider_label}.")

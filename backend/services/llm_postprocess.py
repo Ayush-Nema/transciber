@@ -28,6 +28,35 @@ Rules:
 9. Return ONLY the corrected text, nothing else."""
 
 
+async def _chat_completion(user_msg: str, context_hint: str, max_tokens: int) -> dict | None:
+    """Send one correction request; return the first choice, or None on any failure."""
+    if context_hint:
+        user_msg = f"Context: {context_hint}\n\n{user_msg}"
+
+    payload = {
+        "model": "gpt-4o-mini",
+        "messages": [
+            {"role": "system", "content": CORRECTION_SYSTEM_PROMPT},
+            {"role": "user", "content": user_msg},
+        ],
+        "temperature": 0.1,  # Low temp for faithful correction
+        "max_completion_tokens": max_tokens,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            response = await client.post(OPENAI_CHAT_URL, json=payload, headers=openai_headers())
+    except httpx.HTTPError as e:
+        logger.error(f"LLM post-processing request failed: {e}")
+        return None
+
+    if response.status_code != 200:
+        logger.error(f"LLM post-processing failed ({response.status_code}): {response.text[:500]}")
+        return None
+
+    return response.json()["choices"][0]
+
+
 async def postprocess_transcription(
     raw_text: str,
     language: str = "auto",
@@ -48,33 +77,13 @@ async def postprocess_transcription(
     if on_progress:
         await on_progress(0, "Cleaning up transcription with LLM...")
 
-    user_msg = f"Correct this {language} transcription:\n\n{raw_text}"
-    if context_hint:
-        user_msg = f"Context: {context_hint}\n\n{user_msg}"
-
-    payload = {
-        "model": "gpt-4o-mini",
-        "messages": [
-            {"role": "system", "content": CORRECTION_SYSTEM_PROMPT},
-            {"role": "user", "content": user_msg},
-        ],
-        "temperature": 0.1,  # Low temp for faithful correction
-        "max_completion_tokens": 16384,
-    }
-
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        response = await client.post(
-            OPENAI_CHAT_URL,
-            json=payload,
-            headers=openai_headers(),
-        )
-
-    if response.status_code != 200:
-        logger.error(f"LLM post-processing failed ({response.status_code}): {response.text}")
+    choice = await _chat_completion(
+        f"Correct this {language} transcription:\n\n{raw_text}",
+        context_hint,
+        max_tokens=16384,
+    )
+    if choice is None:
         return raw_text
-
-    result = response.json()
-    choice = result["choices"][0]
     corrected = choice["message"]["content"].strip()
 
     if choice.get("finish_reason") == "length":
@@ -115,65 +124,32 @@ async def postprocess_segments(
         if on_progress:
             await on_progress(pct, f"Cleaning segments {batch_start + 1}-{batch_start + len(batch)}...")
 
-        # Build numbered text for the batch
-        numbered_lines = []
-        for i, seg in enumerate(batch):
-            numbered_lines.append(f"{i + 1}. {seg['text']}")
-        batch_text = "\n".join(numbered_lines)
-
-        user_msg = (
+        batch_text = "\n".join(f"{i + 1}. {seg['text']}" for i, seg in enumerate(batch))
+        choice = await _chat_completion(
             f"Correct each line of this {language} transcription. "
-            f"Keep the numbering. Return ONLY the corrected numbered lines:\n\n{batch_text}"
+            f"Keep the numbering. Return ONLY the corrected numbered lines:\n\n{batch_text}",
+            context_hint,
+            max_tokens=8000,
         )
-        if context_hint:
-            user_msg = f"Context: {context_hint}\n\n{user_msg}"
+        if choice is None:
+            corrected_segments.extend(batch)  # On error, keep originals
+            continue
 
-        payload = {
-            "model": "gpt-4o-mini",
-            "messages": [
-                {"role": "system", "content": CORRECTION_SYSTEM_PROMPT},
-                {"role": "user", "content": user_msg},
-            ],
-            "temperature": 0.1,
-            "max_tokens": 8000,
-        }
+        # Parse numbered lines back, stripping the leading "N." / "N)"
+        corrected_lines = []
+        for line in choice["message"]["content"].strip().split("\n"):
+            cleaned = re.sub(r"^\d+[\.\)]\s*", "", line.strip())
+            if cleaned:
+                corrected_lines.append(cleaned)
 
-        try:
-            async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-                response = await client.post(
-                    OPENAI_CHAT_URL,
-                    json=payload,
-                    headers=openai_headers(),
-                )
-
-            if response.status_code == 200:
-                result = response.json()
-                corrected_text = result["choices"][0]["message"]["content"].strip()
-
-                # Parse numbered lines back
-                corrected_lines = []
-                for line in corrected_text.split("\n"):
-                    line = line.strip()
-                    if not line:
-                        continue
-                    # Strip leading number + dot/parenthesis
-                    cleaned = re.sub(r"^\d+[\.\)]\s*", "", line)
-                    if cleaned:
-                        corrected_lines.append(cleaned)
-
-                # Map back to segments
-                for i, seg in enumerate(batch):
-                    new_seg = {**seg}
-                    if i < len(corrected_lines):
-                        new_seg["text"] = corrected_lines[i]
-                    corrected_segments.append(new_seg)
-            else:
-                # On error, keep originals
-                corrected_segments.extend(batch)
-
-        except Exception as e:
-            logger.error(f"LLM segment correction failed: {e}")
+        # Only trust the mapping when line counts match; a merged or split line
+        # would otherwise shift every following segment's text.
+        if len(corrected_lines) != len(batch):
+            logger.warning(f"LLM returned {len(corrected_lines)} lines for {len(batch)} segments; keeping originals.")
             corrected_segments.extend(batch)
+            continue
+
+        corrected_segments.extend({**seg, "text": text} for seg, text in zip(batch, corrected_lines))
 
     if on_progress:
         await on_progress(100, "Segment cleanup done.")

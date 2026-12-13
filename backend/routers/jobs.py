@@ -1,7 +1,9 @@
 """API routes for transcription jobs."""
 
 import asyncio
+import json
 from pathlib import Path
+from typing import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -59,12 +61,27 @@ class JobResponse(BaseModel):
     error_message: str | None = None
     created_at: str | None = None
 
-    class Config:
-        from_attributes = True
-
 
 class VideoInfoRequest(BaseModel):
     url: str
+
+
+# Strong references to running pipeline tasks; the event loop only keeps weak
+# ones, so an unreferenced task can be garbage-collected mid-run.
+_background_tasks: set[asyncio.Task] = set()
+
+
+def _start_pipeline(job_id: str, pipeline: Callable[..., Awaitable[None]]) -> None:
+    """Run ``pipeline`` for a job in the background with its own DB session."""
+
+    async def _run():
+        async with async_session() as session:
+            job = await session.get(TranscriptionJob, job_id)
+            await pipeline(session, job)
+
+    task = asyncio.create_task(_run())
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
 
 
 # ── Routes ──
@@ -132,13 +149,7 @@ async def create_job(req: CreateJobRequest, db: AsyncSession = Depends(get_db)):
     await db.commit()
     await db.refresh(job)
 
-    # Start pipeline in background
-    async def _run_pipeline():
-        async with async_session() as session:
-            result = await session.get(TranscriptionJob, job.id)
-            await run_transcription_pipeline(session, result)
-
-    asyncio.create_task(_run_pipeline())
+    _start_pipeline(job.id, run_transcription_pipeline)
 
     return _job_to_response(job)
 
@@ -172,12 +183,7 @@ async def create_download_job(req: DownloadJobRequest, db: AsyncSession = Depend
     await db.commit()
     await db.refresh(job)
 
-    async def _run_download():
-        async with async_session() as session:
-            result = await session.get(TranscriptionJob, job.id)
-            await run_download_only_pipeline(session, result)
-
-    asyncio.create_task(_run_download())
+    _start_pipeline(job.id, run_download_only_pipeline)
 
     return _job_to_response(job)
 
@@ -200,12 +206,14 @@ async def stream_job_progress(job_id: str, db: AsyncSession = Depends(get_db)):
 
     # If already completed, return result immediately
     if job.status in (JobStatus.COMPLETED, JobStatus.FAILED):
+        if job.status == JobStatus.COMPLETED:
+            event, payload = "completed", {"job_id": job_id, "message": "Already completed"}
+        else:
+            event, payload = "error", {"job_id": job_id, "error": job.error_message}
 
         async def _immediate():
-            if job.status == JobStatus.COMPLETED:
-                yield f'event: completed\ndata: {{"job_id": "{job_id}", "message": "Already completed"}}\n\n'
-            else:
-                yield f'event: error\ndata: {{"job_id": "{job_id}", "error": "{job.error_message}"}}\n\n'
+            # json.dumps escapes quotes/newlines that error messages often contain
+            yield f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
         return StreamingResponse(_immediate(), media_type="text/event-stream")
 

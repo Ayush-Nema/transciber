@@ -89,7 +89,6 @@ docker compose --profile local-asr up --build -d
 |---|---|---|
 | `OPENAI_API_KEY` | _(required)_ | OpenAI API key for transcription and LLM post-correction |
 | `OPENAI_TRANSCRIPTION_MODEL` | `gpt-4o-mini-transcribe` | Transcription model (see options below) |
-| `ASR_MODE` | `openai` | ASR backend: `openai` or `docker` |
 | `WHISPER_MODEL_SIZE` | `base` | faster-whisper model size when using Docker ASR |
 
 ### OpenAI Transcription Models

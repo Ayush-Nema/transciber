@@ -22,23 +22,15 @@ SUBS_DIR.mkdir(parents=True, exist_ok=True)
 
 def _parse_vtt_timestamp(ts: str) -> float:
     """Convert VTT timestamp (HH:MM:SS.mmm) to seconds."""
-    parts = ts.strip().split(":")
-    if len(parts) == 3:
-        h, m, rest = parts
-        s = rest.replace(",", ".")
-        return int(h) * 3600 + int(m) * 60 + float(s)
-    elif len(parts) == 2:
-        m, rest = parts
-        s = rest.replace(",", ".")
-        return int(m) * 60 + float(s)
-    return 0.0
+    seconds = 0.0
+    for part in ts.strip().replace(",", ".").split(":"):
+        seconds = seconds * 60 + float(part)
+    return seconds
 
 
 def _clean_vtt_text(text: str) -> str:
     """Strip VTT formatting tags like <c>, </c>, <00:00:00.000>, etc."""
-    text = re.sub(r"<[^>]+>", "", text)
-    text = text.strip()
-    return text
+    return re.sub(r"<[^>]+>", "", text).strip()
 
 
 def _parse_vtt_cues(vtt_text: str) -> list[dict]:
@@ -47,7 +39,9 @@ def _parse_vtt_cues(vtt_text: str) -> list[dict]:
     Returns: [{"start": float, "end": float, "text": str}, ...]
     """
     cues = []
-    cue_pattern = re.compile(r"(\d{1,2}:\d{2}:\d{2}[.,]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[.,]\d{3})")
+    # Hours are optional in WebVTT (MM:SS.mmm is valid)
+    ts = r"(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3}"
+    cue_pattern = re.compile(rf"({ts})\s*-->\s*({ts})")
 
     lines = vtt_text.split("\n")
     i = 0
@@ -276,9 +270,6 @@ async def extract_subtitles(
         logger.warning(f"Subtitle check failed: {e}")
         return None
 
-    if not sub_info:
-        return None
-
     manual = sub_info["manual_subtitles"]
     auto = sub_info["auto_captions"]
 
@@ -313,8 +304,6 @@ async def extract_subtitles(
         await on_progress(30, f"Found {source_type} subtitles ({selected_lang}), downloading...")
 
     # Download the subtitle file using yt-dlp
-    sub_path = SUBS_DIR / f"{job_id}.{selected_lang}.vtt"
-
     ydl_opts = {
         "quiet": True,
         "no_warnings": True,
@@ -323,7 +312,7 @@ async def extract_subtitles(
         "writeautomaticsub": source_type == "auto_caption",
         "subtitleslangs": [selected_lang],
         "subtitlesformat": "vtt",
-        "outtmpl": str(SUBS_DIR / f"{job_id}"),
+        "outtmpl": str(SUBS_DIR / job_id),
     }
     _apply_cookies(ydl_opts)
 

@@ -37,11 +37,15 @@ async def _publish_progress(job_id: str, progress: float, message: str, status: 
     )
 
 
-async def _download_video_background(url, job_id, expected_duration, db, job):
-    """Download video in the background; update job on completion."""
+async def _download_video_background(url: str, job_id: str, expected_duration: float | None) -> Path | None:
+    """Download video in the background.
+
+    Deliberately does not touch the DB session: an AsyncSession must not be used
+    by two tasks at once, and the pipeline keeps committing progress meanwhile.
+    The caller records ``video_path`` after awaiting this task.
+    """
     try:
         video_path = await download_video(url, job_id, expected_duration=expected_duration)
-        await _update_job(db, job, video_path=str(video_path))
         logger.info(f"Background video download complete for job {job_id}")
         return video_path
     except Exception as e:
@@ -133,7 +137,7 @@ async def run_transcription_pipeline(db: AsyncSession, job: TranscriptionJob):
             await _publish_progress(job_id, 30, "Reusing downloaded video.", "downloading")
             logger.info(f"Job {job_id}: skipping download, reusing {video_path}")
         elif subtitle_result:
-            download_task = asyncio.create_task(_download_video_background(job.url, job_id, job.duration, db, job))
+            download_task = asyncio.create_task(_download_video_background(job.url, job_id, job.duration))
             await _publish_progress(job_id, 30, "Downloading video in background...", "downloading")
         else:
             video_path = await _download_with_progress(db, job, scale_to=30.0)
@@ -257,15 +261,19 @@ async def run_transcription_pipeline(db: AsyncSession, job: TranscriptionJob):
         if download_task:
             await _publish_progress(job_id, 98, "Waiting for video download...", "progress")
             video_path = await download_task
+            if video_path:
+                await _update_job(db, job, video_path=str(video_path))
 
         await _update_job(db, job, status=JobStatus.COMPLETED, progress=100.0, progress_message="All done!")
 
-        await _publish_progress(job_id, 100, "Transcription complete!", "completed")
+        # Single terminal event: clients close the stream on the first "completed".
         await sse_manager.publish(
             job_id,
             "completed",
             {
                 "job_id": job_id,
+                "progress": 100.0,
+                "message": "Transcription complete!",
                 "transcription": transcription_text,
                 "segments": segments,
             },

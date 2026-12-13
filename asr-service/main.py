@@ -3,12 +3,13 @@ ASR Microservice using faster-whisper (CTranslate2).
 Runs as a standalone Docker container.
 Optimized for Hindi language transcription.
 """
-import os
+
 import logging
+import os
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, UploadFile, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from faster_whisper import WhisperModel
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -32,8 +33,10 @@ async def health():
     return {"status": "ok", "model": MODEL_SIZE, "device": DEVICE}
 
 
+# Plain ``def`` so FastAPI runs it in a worker thread: model.transcribe is
+# CPU-bound and would otherwise block the event loop (including /health).
 @app.post("/transcribe")
-async def transcribe(
+def transcribe(
     file: UploadFile = File(...),
     language: str = Form(default="hi"),
 ):
@@ -47,7 +50,7 @@ async def transcribe(
     # Save uploaded audio to temp file
     suffix = Path(file.filename).suffix or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        content = await file.read()
+        content = file.file.read()
         tmp.write(content)
         tmp_path = tmp.name
 
@@ -62,11 +65,11 @@ async def transcribe(
             tmp_path,
             language=lang,
             beam_size=5,
-            vad_filter=True,          # Voice Activity Detection
+            vad_filter=True,  # Voice Activity Detection
             vad_parameters=dict(
                 min_silence_duration_ms=500,
             ),
-            word_timestamps=False,     # Segment-level timestamps only (faster)
+            word_timestamps=False,  # Segment-level timestamps only (faster)
             condition_on_previous_text=True,
         )
 
@@ -108,4 +111,5 @@ async def transcribe(
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=8001)

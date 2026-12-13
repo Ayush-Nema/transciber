@@ -13,6 +13,20 @@ from backend.models.job import Platform
 COOKIES_BROWSER = os.environ.get("COOKIES_BROWSER", "")  # e.g. "chrome", "firefox", "brave"
 COOKIES_FILE = os.environ.get("COOKIES_FILE", "")  # path to Netscape cookies.txt (for Docker)
 
+# 16 kHz mono PCM WAV — the format Whisper expects.
+WAV_16K_MONO_ARGS = ["-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1"]
+
+
+async def _run_ffmpeg(cmd: list[str]) -> tuple[int, str]:
+    """Run an ffmpeg/ffprobe command and return (returncode, stderr)."""
+    process = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, stderr = await process.communicate()
+    return process.returncode, stderr.decode(errors="replace")
+
 
 def _apply_cookies(opts: dict) -> None:
     """Add cookie config to yt-dlp options."""
@@ -45,7 +59,7 @@ def _parse_loudnorm_stats(ffmpeg_stderr: str) -> dict | None:
 def detect_platform(url: str) -> Platform:
     """Detect platform from URL."""
     url_lower = url.lower()
-    if any(d in url_lower for d in ["youtube.com", "youtu.be", "youtube.com/shorts"]):
+    if any(d in url_lower for d in ["youtube.com", "youtu.be"]):
         return Platform.YOUTUBE
     elif any(d in url_lower for d in ["instagram.com", "instagr.am"]):
         return Platform.INSTAGRAM
@@ -122,7 +136,7 @@ async def download_video(
             ydl.download([url])
 
     # Run download in thread with periodic progress callback
-    task = asyncio.get_event_loop().run_in_executor(None, _download)
+    task = asyncio.create_task(asyncio.to_thread(_download))
 
     while not task.done():
         if on_progress:
@@ -172,31 +186,14 @@ async def extract_audio(
     if end_time is not None:
         cmd.extend(["-to", str(end_time)])
 
-    cmd.extend(
-        [
-            "-vn",  # No video
-            "-acodec",
-            "pcm_s16le",  # WAV format
-            "-ar",
-            "16000",  # 16kHz sample rate (required by Whisper)
-            "-ac",
-            "1",  # Mono
-            str(audio_path),
-        ]
-    )
+    cmd.extend(["-vn", *WAV_16K_MONO_ARGS, str(audio_path)])
 
     if on_progress:
         await on_progress(0, "Extracting audio from video...")
 
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await process.communicate()
-
-    if process.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {stderr.decode()}")
+    returncode, stderr = await _run_ffmpeg(cmd)
+    if returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {stderr}")
 
     if on_progress:
         await on_progress(100, "Audio extraction complete.")
@@ -236,71 +233,29 @@ async def preprocess_audio(
         "-",
     ]
 
-    proc1 = await asyncio.create_subprocess_exec(
-        *measure_cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr1 = await proc1.communicate()
-    stderr_text = stderr1.decode()
+    _, measure_stderr = await _run_ffmpeg(measure_cmd)
+    measured = _parse_loudnorm_stats(measure_stderr)
 
-    # Parse measured loudness values from ffmpeg output
-    measured = _parse_loudnorm_stats(stderr_text)
-
+    audio_filter = "highpass=f=80"
     if measured:
         # ── Pass 2: apply measured values (linear mode — no startup ramp) ──
-        loudnorm_filter = (
-            f"loudnorm=I=-16:TP=-1.5:LRA=11"
+        audio_filter += (
+            ",loudnorm=I=-16:TP=-1.5:LRA=11"
             f":measured_I={measured['input_i']}"
             f":measured_TP={measured['input_tp']}"
             f":measured_LRA={measured['input_lra']}"
             f":measured_thresh={measured['input_thresh']}"
             f":offset={measured['target_offset']}"
-            f":linear=true"
+            ":linear=true"
         )
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(audio_path),
-            "-af",
-            f"highpass=f=80,{loudnorm_filter}",
-            "-acodec",
-            "pcm_s16le",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            str(processed_path),
-        ]
     else:
         # Fallback: just highpass, skip loudnorm entirely
         logger.warning("Could not parse loudnorm stats, using highpass only")
-        cmd = [
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(audio_path),
-            "-af",
-            "highpass=f=80",
-            "-acodec",
-            "pcm_s16le",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            str(processed_path),
-        ]
 
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await process.communicate()
-
-    if process.returncode != 0:
-        logger.warning(f"Audio preprocessing failed, using original: {stderr.decode()[:200]}")
+    cmd = ["ffmpeg", "-y", "-i", str(audio_path), "-af", audio_filter, *WAV_16K_MONO_ARGS, str(processed_path)]
+    returncode, stderr = await _run_ffmpeg(cmd)
+    if returncode != 0:
+        logger.warning(f"Audio preprocessing failed, using original: {stderr[:200]}")
         return audio_path  # Fallback to unprocessed audio
 
     if on_progress:
@@ -333,15 +288,10 @@ async def convert_to_mp3(video_path: Path, job_id: str) -> Path:
         str(mp3_path),
     ]
 
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    _, stderr = await process.communicate()
-
-    if process.returncode != 0:
-        raise RuntimeError(f"MP3 conversion failed: {stderr.decode()[:300]}")
+    returncode, stderr = await _run_ffmpeg(cmd)
+    if returncode != 0:
+        mp3_path.unlink(missing_ok=True)  # don't cache a partial file
+        raise RuntimeError(f"MP3 conversion failed: {stderr[:300]}")
 
     logger.info(f"Converted to MP3: {mp3_path} ({mp3_path.stat().st_size / (1024 * 1024):.1f}MB)")
     return mp3_path
@@ -396,20 +346,12 @@ async def split_audio(
             str(start),
             "-t",
             str(split_duration_seconds),
-            "-acodec",
-            "pcm_s16le",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
+            *WAV_16K_MONO_ARGS,
             str(chunk_path),
         ]
-        process = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await process.communicate()
+        returncode, stderr = await _run_ffmpeg(cmd)
+        if returncode != 0:
+            raise RuntimeError(f"Audio split failed at {start:.0f}s: {stderr[:300]}")
         chunks.append(chunk_path)
         start += split_duration_seconds
         idx += 1

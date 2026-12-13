@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useImperativeHandle, forwardRef } from 'react';
+import React, { useRef, useImperativeHandle, forwardRef } from 'react';
 
 const VideoPlayer = forwardRef(({ src, thumbnail, onTimeUpdate }, ref) => {
   const videoRef = useRef(null);
@@ -10,18 +10,6 @@ const VideoPlayer = forwardRef(({ src, thumbnail, onTimeUpdate }, ref) => {
       }
     },
   }));
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
-    const handleTimeUpdate = () => {
-      onTimeUpdate?.(video.currentTime);
-    };
-
-    video.addEventListener('timeupdate', handleTimeUpdate);
-    return () => video.removeEventListener('timeupdate', handleTimeUpdate);
-  }, [onTimeUpdate]);
 
   if (!src) {
     return (
@@ -42,6 +30,7 @@ const VideoPlayer = forwardRef(({ src, thumbnail, onTimeUpdate }, ref) => {
         src={src}
         controls
         preload="metadata"
+        onTimeUpdate={(e) => onTimeUpdate?.(e.currentTarget.currentTime)}
         style={{ background: '#000' }}
       />
     </div>

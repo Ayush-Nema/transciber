@@ -3,7 +3,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
-from backend.config import AUDIO_DIR, VIDEOS_DIR
+from backend.config import VIDEOS_DIR
 from backend.services.video_service import convert_to_mp3
 
 router = APIRouter(prefix="/api/video", tags=["video"])
@@ -28,7 +28,14 @@ async def serve_video(job_id: str, request: Request, download: bool = False):
     # Handle range requests for seeking (only for inline playback)
     range_header = request.headers.get("range")
     if range_header and not download:
-        start, end = _parse_range(range_header, file_size)
+        parsed = _parse_range(range_header, file_size)
+        if parsed is None:
+            raise HTTPException(
+                status_code=416,
+                detail="Requested range not satisfiable",
+                headers={"Content-Range": f"bytes */{file_size}"},
+            )
+        start, end = parsed
         chunk_size = end - start + 1
 
         def iterfile():
@@ -70,14 +77,10 @@ async def serve_video(job_id: str, request: Request, download: bool = False):
 @router.get("/{job_id}/mp3")
 async def serve_mp3(job_id: str):
     """Convert video to MP3 and serve for download."""
-    # Check for cached MP3 first
-    mp3_path = AUDIO_DIR / f"{job_id}.mp3"
-    if not mp3_path.exists():
-        # Need the source video to convert
-        video_files = list(VIDEOS_DIR.glob(f"{job_id}.*"))
-        if not video_files:
-            raise HTTPException(status_code=404, detail="Video not found")
-        mp3_path = await convert_to_mp3(video_files[0], job_id)
+    video_files = list(VIDEOS_DIR.glob(f"{job_id}.*"))
+    if not video_files:
+        raise HTTPException(status_code=404, detail="Video not found")
+    mp3_path = await convert_to_mp3(video_files[0], job_id)  # returns cached MP3 if present
 
     return FileResponse(
         mp3_path,
@@ -98,13 +101,22 @@ def _get_content_type(suffix: str) -> str:
     return types.get(suffix.lower(), "video/mp4")
 
 
-def _parse_range(range_header: str, file_size: int) -> tuple[int, int]:
-    """Parse HTTP Range header."""
+def _parse_range(range_header: str, file_size: int) -> tuple[int, int] | None:
+    """Parse a single-range HTTP Range header (``bytes=a-b``, ``bytes=a-``, ``bytes=-n``).
+
+    Returns ``(start, end)`` inclusive, or ``None`` if the range is unsatisfiable.
+    """
     try:
-        ranges = range_header.replace("bytes=", "").split("-")
-        start = int(ranges[0]) if ranges[0] else 0
-        end = int(ranges[1]) if ranges[1] else file_size - 1
-        end = min(end, file_size - 1)
-        return start, end
-    except (ValueError, IndexError):
-        return 0, file_size - 1
+        first, last = range_header.strip().removeprefix("bytes=").split(",")[0].split("-")
+        if first:
+            start = int(first)
+            end = min(int(last), file_size - 1) if last else file_size - 1
+        else:
+            # Suffix range: the last N bytes
+            start = max(file_size - int(last), 0)
+            end = file_size - 1
+    except ValueError:
+        return 0, file_size - 1  # malformed header: serve the whole file
+    if start > end or start >= file_size:
+        return None
+    return start, end
