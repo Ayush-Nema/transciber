@@ -5,7 +5,7 @@ AI-powered video transcription app for YouTube, Instagram, and Facebook. Optimiz
 ## Features
 
 - **Multi-platform support** — YouTube, Instagram, Facebook (public videos, reels, shorts)
-- **Two ASR engines** — OpenAI `gpt-4o-mini-transcribe` (default) or local faster-whisper (Docker)
+- **Three ASR engines** — OpenAI `gpt-4o-mini-transcribe` (default), local faster-whisper (Docker), or local [IndicConformer-600M](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual) (Docker, open source, MIT; selected automatically for Hindi)
 - **YouTube subtitle fast-path** — Automatically extracts existing YouTube subtitles/auto-captions when available, skipping ASR entirely for faster results
 - **Optional LLM post-correction** — GPT-4o-mini cleans up transcription errors, especially for Hindi/Hinglish content (toggle on/off)
 - **Audio preprocessing** — FFmpeg-based highpass filtering and two-pass loudness normalization before transcription
@@ -77,11 +77,13 @@ This builds and starts the frontend and backend containers. Open **http://localh
 
 ### 3. (Optional) Run with local ASR
 
-To also start the local faster-whisper container:
+To also start the local ASR container (faster-whisper + IndicConformer):
 
 ```bash
 docker compose --profile local-asr up --build -d
 ```
+
+**IndicConformer (Hindi and other Indian languages):** the model repo is gated. Sign in to Hugging Face, accept the terms at https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual, and put a read token in `.env` as `HF_TOKEN`. The model (~2.5 GB) downloads on the first IndicConformer job and is cached in the `asr-models` volume. It needs an explicit language (no auto-detect, no English).
 
 ## Configuration
 
@@ -90,6 +92,8 @@ docker compose --profile local-asr up --build -d
 | `OPENAI_API_KEY` | _(required)_ | OpenAI API key for transcription and LLM post-correction |
 | `OPENAI_TRANSCRIPTION_MODEL` | `gpt-4o-mini-transcribe` | Transcription model (see options below) |
 | `WHISPER_MODEL_SIZE` | `base` | faster-whisper model size when using Docker ASR |
+| `HF_TOKEN` | _(empty)_ | Hugging Face token, required for the IndicConformer engine |
+| `INDIC_DECODER` | `rnnt` | IndicConformer decoder: `rnnt` (more accurate) or `ctc` (faster) |
 
 ### OpenAI Transcription Models
 
@@ -108,7 +112,7 @@ To change the model, set `OPENAI_TRANSCRIPTION_MODEL` in your `.env` file or in 
 1. Paste a YouTube, Instagram, or Facebook video URL
 2. Click **Fetch Info** to preview video metadata
 3. (Optional) Configure options:
-   - **ASR Engine** — OpenAI (default) or Docker (faster-whisper)
+   - **ASR Engine** — OpenAI (default), Docker faster-whisper, or Docker IndicConformer (picked automatically when Hindi is selected; you can change it)
    - **Language** — Hindi (default), English, or other supported languages
    - **Time range** — Transcribe a specific portion of the video
    - **Split duration** — Break long audio into chunks (e.g., 600s)

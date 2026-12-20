@@ -1,4 +1,4 @@
-"""ASR client for the Docker-hosted faster-whisper service."""
+"""ASR client for the local Docker ASR service (faster-whisper or IndicConformer)."""
 
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -8,26 +8,37 @@ import httpx
 from backend.config import ASR_DOCKER_URL
 from backend.services.asr_utils import transcribe_chunked
 
-TIMEOUT = httpx.Timeout(timeout=600.0, connect=30.0)
+# IndicConformer on CPU is slower than Whisper; long unsplit files need the headroom.
+TIMEOUT = httpx.Timeout(timeout=1800.0, connect=30.0)
+
+ENGINE_LABELS = {"whisper": "faster-whisper", "indic_conformer": "IndicConformer"}
+
+# Languages IndicConformer-600M has decoders for. It cannot auto-detect.
+INDIC_LANGUAGES = {
+    "as", "bn", "brx", "doi", "gu", "hi", "kn", "kok", "ks", "mai", "ml",
+    "mni", "mr", "ne", "or", "pa", "sa", "sat", "sd", "ta", "te", "ur",
+}  # fmt: skip
 
 
 async def transcribe_audio(
     audio_path: Path,
     language: str = "auto",
+    engine: str = "whisper",
     on_progress: Callable[[float, str], Awaitable[None]] | None = None,
 ) -> dict:
     """
-    Send audio to Docker ASR service and get transcription.
+    Send audio to the Docker ASR service and get transcription.
+    ``engine`` is "whisper" (faster-whisper) or "indic_conformer".
     Returns: {"text": str, "segments": [{"start": float, "end": float, "text": str}], "language": str}
     """
     if on_progress:
-        await on_progress(0, "Sending audio to ASR service (faster-whisper)...")
+        await on_progress(0, f"Sending audio to ASR service ({ENGINE_LABELS[engine]})...")
 
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             with open(audio_path, "rb") as f:
                 files = {"file": (audio_path.name, f, "audio/wav")}
-                data = {"language": language}
+                data = {"language": language, "engine": engine}
 
                 response = await client.post(
                     f"{ASR_DOCKER_URL}/transcribe",
@@ -43,7 +54,7 @@ async def transcribe_audio(
     result = response.json()
 
     if on_progress:
-        await on_progress(100, "Transcription complete (faster-whisper).")
+        await on_progress(100, f"Transcription complete ({ENGINE_LABELS[engine]}).")
 
     return result
 
@@ -51,13 +62,15 @@ async def transcribe_audio(
 async def transcribe_audio_chunked(
     audio_chunks: list[Path],
     language: str = "auto",
+    engine: str = "whisper",
     on_progress: Callable[[float, str], Awaitable[None]] | None = None,
 ) -> dict:
     """Transcribe multiple audio chunks and merge results."""
     return await transcribe_chunked(
         transcribe_audio,
         audio_chunks,
-        "faster-whisper",
+        ENGINE_LABELS[engine],
         language=language,
         on_progress=on_progress,
+        engine=engine,
     )

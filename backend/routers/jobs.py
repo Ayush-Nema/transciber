@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import async_session, get_db
 from backend.models.job import ASRProvider, JobStatus, TranscriptionJob
+from backend.services.asr_docker import INDIC_LANGUAGES
 from backend.services.sse_manager import sse_manager
 from backend.services.transcription_orchestrator import run_download_only_pipeline, run_transcription_pipeline
 from backend.services.video_service import detect_platform, fetch_video_info
@@ -24,7 +25,7 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 class CreateJobRequest(BaseModel):
     url: str
-    asr_provider: str = Field(default="openai", pattern="^(openai|docker)$")
+    asr_provider: ASRProvider = ASRProvider.OPENAI
     language: str = Field(default="auto", max_length=10)
     start_time: float | None = Field(default=None, ge=0)
     end_time: float | None = Field(default=None, ge=0)
@@ -113,6 +114,12 @@ async def create_job(req: CreateJobRequest, db: AsyncSession = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    if req.asr_provider == ASRProvider.INDIC_CONFORMER and req.language not in INDIC_LANGUAGES:
+        raise HTTPException(
+            status_code=400,
+            detail="IndicConformer needs an Indian language to be selected (it cannot auto-detect or do English).",
+        )
+
     # Prefer metadata + downloaded file from a preview job (Fetch Info) to avoid
     # re-running yt-dlp and re-downloading. Falls back to a fresh fetch otherwise.
     preview = await db.get(TranscriptionJob, req.preview_job_id) if req.preview_job_id else None
@@ -132,7 +139,7 @@ async def create_job(req: CreateJobRequest, db: AsyncSession = Depends(get_db)):
     job = TranscriptionJob(
         url=req.url,
         platform=platform,
-        asr_provider=ASRProvider(req.asr_provider),
+        asr_provider=req.asr_provider,
         language=req.language,
         title=title,
         duration=duration,

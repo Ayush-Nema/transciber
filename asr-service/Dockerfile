@@ -8,6 +8,8 @@ RUN uv venv /opt/venv
 WORKDIR /build
 COPY pyproject.toml ./
 
+# CPU-only torch first: the default PyPI wheels bundle CUDA and add several GB.
+RUN VIRTUAL_ENV=/opt/venv uv pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 RUN VIRTUAL_ENV=/opt/venv uv pip install -r pyproject.toml
 
 # ── Runtime stage ──
@@ -29,7 +31,9 @@ ENV WHISPER_MODEL_SIZE=${WHISPER_MODEL_SIZE}
 ENV WHISPER_DEVICE=cpu
 ENV WHISPER_COMPUTE_TYPE=int8
 
-# Download model at build time so container starts fast
+# Download the Whisper model at build time so the container starts fast.
+# IndicConformer is gated (needs HF_TOKEN), so it downloads on first use into the
+# mounted Hugging Face cache volume instead of being baked into the image.
 RUN python -c "from faster_whisper import WhisperModel; WhisperModel('${WHISPER_MODEL_SIZE}', device='cpu', compute_type='int8')"
 
 EXPOSE 8001

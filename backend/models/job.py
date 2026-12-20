@@ -25,7 +25,8 @@ class Platform(str, enum.Enum):
 
 class ASRProvider(str, enum.Enum):
     OPENAI = "openai"
-    DOCKER = "docker"
+    DOCKER = "docker"  # faster-whisper in the local asr-service container
+    INDIC_CONFORMER = "indic_conformer"  # AI4Bharat IndicConformer in the same container
 
 
 class TranscriptionJob(Base):

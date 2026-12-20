@@ -196,11 +196,16 @@ async def run_transcription_pipeline(db: AsyncSession, job: TranscriptionJob):
                 await _update_job(db, job, progress=scaled, progress_message=msg)
                 await _publish_progress(job_id, scaled, msg, "transcribing")
 
-            asr_module = asr_openai if job.asr_provider == ASRProvider.OPENAI else asr_docker
-
             transcribe_kwargs = {"language": job.language, "on_progress": on_transcribe_progress}
-            if job.asr_provider == ASRProvider.OPENAI and job.prompt:
-                transcribe_kwargs["prompt"] = job.prompt
+            if job.asr_provider == ASRProvider.OPENAI:
+                asr_module = asr_openai
+                if job.prompt:
+                    transcribe_kwargs["prompt"] = job.prompt
+            else:
+                asr_module = asr_docker
+                transcribe_kwargs["engine"] = (
+                    "indic_conformer" if job.asr_provider == ASRProvider.INDIC_CONFORMER else "whisper"
+                )
 
             if job.split_duration and job.split_duration > 0:
                 chunks = await split_audio(audio_path, job_id, job.split_duration)

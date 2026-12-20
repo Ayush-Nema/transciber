@@ -41,6 +41,11 @@ services:
       - WHISPER_MODEL_SIZE=base
       - WHISPER_DEVICE=cpu
       - WHISPER_COMPUTE_TYPE=int8
+      # Gated model: accept the terms at huggingface.co/ai4bharat/indic-conformer-600m-multilingual
+      - HF_TOKEN=${HF_TOKEN:-}
+      - INDIC_DECODER=${INDIC_DECODER:-rnnt}
+    volumes:
+      - asr-models:/root/.cache/huggingface # IndicConformer download (~2.5 GB) survives rebuilds
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 30s
@@ -50,7 +55,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G
+          memory: 6G # IndicConformer-600M needs ~3 GB on top of Whisper
 
 volumes:
   backend-data:
+  asr-models:

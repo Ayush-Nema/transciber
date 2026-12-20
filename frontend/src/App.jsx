@@ -7,6 +7,13 @@ import DownloadButtons from './components/DownloadButtons';
 import { api } from './hooks/useApi';
 import { useSSE } from './hooks/useSSE';
 
+// Languages in the picker that the open-source IndicConformer model supports.
+// It needs an explicit language: no auto-detect, no English.
+const INDIC_LANGUAGES = new Set(['hi', 'mr', 'ta', 'te', 'bn', 'gu', 'kn', 'pa', 'ur']);
+
+// Engine chosen automatically when a language is picked; the user can still change it after.
+const DEFAULT_ENGINE_FOR_LANGUAGE = { hi: 'indic_conformer' };
+
 export default function App() {
   // ── State ──
   const [url, setUrl] = useState('');
@@ -119,6 +126,16 @@ export default function App() {
     }
   };
 
+  // ── Language → default engine ──
+  const handleLanguageChange = (next) => {
+    setLanguage(next);
+    if (DEFAULT_ENGINE_FOR_LANGUAGE[next]) {
+      setAsrProvider(DEFAULT_ENGINE_FOR_LANGUAGE[next]);
+    } else if (asrProvider === 'indic_conformer' && !INDIC_LANGUAGES.has(next)) {
+      setAsrProvider('openai'); // IndicConformer can't handle this language
+    }
+  };
+
   // ── Seek video ──
   const handleSeekTo = (time) => {
     videoRef.current?.seekTo(time);
@@ -177,11 +194,14 @@ export default function App() {
             <select value={asrProvider} onChange={(e) => setAsrProvider(e.target.value)}>
               <option value="openai">OpenAI Whisper API</option>
               <option value="docker">faster-whisper (Docker)</option>
+              <option value="indic_conformer" disabled={!INDIC_LANGUAGES.has(language)}>
+                IndicConformer — Hindi/Indic, open source (Docker)
+              </option>
             </select>
           </div>
           <div className="option-group">
             <label>Language</label>
-            <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+            <select value={language} onChange={(e) => handleLanguageChange(e.target.value)}>
               <option value="auto">Auto-detect</option>
               <option value="en">English</option>
               <option value="hi">Hindi</option>

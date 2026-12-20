@@ -4,3 +4,7 @@ faster-whisper==1.1.0
 python-multipart==0.0.19
 numpy<2
 requests
+torch>=2.4
+torchaudio>=2.4
+transformers>=4.45
+onnxruntime>=1.19
