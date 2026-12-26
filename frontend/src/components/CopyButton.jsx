@@ -24,9 +24,9 @@ export default function CopyButton({ getText, label = 'Copy Text' }) {
       title={label}
       style={{
         padding: '5px 12px',
-        background: copied ? 'rgba(0,184,148,0.2)' : 'var(--bg-input)',
+        background: copied ? 'rgba(20,184,166,0.12)' : 'var(--bg-input)',
         border: `1px solid ${copied ? 'var(--success)' : 'var(--border)'}`,
-        borderRadius: 8,
+        borderRadius: 'var(--radius-sm)',
         color: copied ? 'var(--success)' : 'var(--text-secondary)',
         fontSize: '0.8rem',
         cursor: 'pointer',

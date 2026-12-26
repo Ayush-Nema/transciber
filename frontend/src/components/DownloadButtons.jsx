@@ -22,7 +22,7 @@ const buttonStyle = (busy) => ({
   padding: '5px 12px',
   background: 'var(--bg-input)',
   border: '1px solid var(--border)',
-  borderRadius: 8,
+  borderRadius: 'var(--radius-sm)',
   color: 'var(--text-secondary)',
   fontSize: '0.8rem',
   cursor: busy ? 'wait' : 'pointer',

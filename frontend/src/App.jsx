@@ -4,6 +4,7 @@ import ProgressPanel from './components/ProgressPanel';
 import TranscriptionPanel from './components/TranscriptionPanel';
 import RangeSelector from './components/RangeSelector';
 import DownloadButtons from './components/DownloadButtons';
+import AppearanceMenu, { ThemeToggle } from './components/AppearanceMenu';
 import { api } from './hooks/useApi';
 import { useSSE } from './hooks/useSSE';
 
@@ -149,9 +150,15 @@ export default function App() {
     <div className="app-container">
       {/* Header */}
       <header className="app-header">
+        <div className="brand-mark" aria-hidden="true">VT</div>
         <div>
-          <h1>Video Transcriber</h1>
-          <div className="subtitle">Transcribe YouTube, Instagram & Facebook videos with AI</div>
+          <h1>Video <span className="text-accent">Transcriber</span></h1>
+          <div className="subtitle">YouTube · Instagram · Facebook → text</div>
+        </div>
+        <div className="header-actions">
+          <div className="header-tag"><span className="dot" />Hindi + 22 Indic languages</div>
+          <ThemeToggle />
+          <AppearanceMenu />
         </div>
       </header>
 

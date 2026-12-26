@@ -13,6 +13,20 @@ from backend.models.job import Platform
 COOKIES_BROWSER = os.environ.get("COOKIES_BROWSER", "")  # e.g. "chrome", "firefox", "brave"
 COOKIES_FILE = os.environ.get("COOKIES_FILE", "")  # path to Netscape cookies.txt (for Docker)
 
+# YouTube now often serves only separate video and audio streams (no pre-merged file),
+# so plain "best" can fail with "Requested format is not available". Prefer H.264 + AAC
+# (plays in every browser), merged by ffmpeg into MP4; fall back to any combined file.
+# Videos with auto-dubbed audio list several tracks and YouTube's "default" flag flips
+# between requests, so ask for the original-language track first.
+VIDEO_FORMAT = (
+    "bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a][format_note*=original]"
+    "/bv*[vcodec^=avc1][height<=1080]+ba[ext=m4a]"
+    "/bv*[height<=1080]+ba[format_note*=original]"
+    "/bv*[height<=1080]+ba"
+    "/b[ext=mp4]"
+    "/b"
+)
+
 # 16 kHz mono PCM WAV — the format Whisper expects.
 WAV_16K_MONO_ARGS = ["-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1"]
 
@@ -112,10 +126,12 @@ async def download_video(
                 progress_state["last_pct"] = pct
 
     ydl_opts = {
-        "format": "best[ext=mp4]/best",
+        "format": VIDEO_FORMAT,
+        "merge_output_format": "mp4",
         "outtmpl": output_template,
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,  # progress goes to the UI via the hook, not the logs
         "progress_hooks": [_progress_hook],
         "socket_timeout": 30,
         # Instagram often serves incomplete content without proper headers/cookies

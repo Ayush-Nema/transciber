@@ -19,6 +19,10 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
+# JavaScript runtime yt-dlp uses to solve YouTube's player challenges; without it
+# YouTube extraction is deprecated and many formats go missing.
+COPY --from=denoland/deno:bin /deno /usr/local/bin/deno
+
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 

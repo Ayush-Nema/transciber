@@ -1,9 +1,44 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d10" />
     <title>Video Transcriber</title>
+    <script>
+      // Before first paint: apply saved appearance so a reload never flashes the wrong theme.
+      // Mirrors applyPrefs() in src/theme/prefs.js (which takes over once the app loads).
+      (function () {
+        var r = document.documentElement;
+        try {
+          var p = JSON.parse(localStorage.getItem('vt:prefs') || '{}');
+          var t = p.theme || 'system';
+          if (t === 'system') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+          r.dataset.theme = t;
+          r.classList.toggle('dark', t !== 'light');
+          if (p.density) r.dataset.density = p.density;
+          if (p.radius) r.dataset.radius = p.radius;
+          if (p.motion === 'reduce') r.classList.add('reduce-motion');
+          if (p.motion === 'full') r.classList.add('motion-full');
+          var a = { gold: ['#f5a524', '#ffb224'], teal: ['#14b8a6', '#2dd4bf'], cyan: ['#22d3ee', '#67e8f9'],
+                    emerald: ['#10b981', '#34d399'], sky: ['#38bdf8', '#7dd3fc'], orange: ['#f97316', '#fb923c'],
+                    lime: ['#84cc16', '#a3e635'], red: ['#ef4444', '#f87171'], slate: ['#94a3b8', '#cbd5e1'] }[p.accent];
+          if (a) { r.style.setProperty('--accent', a[0]); r.style.setProperty('--accent-glow', a[1]); }
+          var f = { grotesk: '"Space Grotesk", "Inter", ui-sans-serif, system-ui, sans-serif',
+                    system: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+                    mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace' }[p.font];
+          if (f) r.style.setProperty('--font-user', f);
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', t === 'light' ? '#fafaf7' : t === 'black' ? '#000000' : '#0b0d10');
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+    />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎙</text></svg>" />
   </head>
   <body>

@@ -67,7 +67,7 @@ export default function TranscriptionPanel({ transcription, segments, currentTim
               gap: 6,
               cursor: 'pointer',
               fontSize: '0.85rem',
-              color: viewMode === 'paragraph' ? 'var(--accent)' : 'var(--text-secondary)',
+              color: viewMode === 'paragraph' ? 'var(--accent-ink)' : 'var(--text-secondary)',
             }}>
               <input
                 type="radio"
@@ -85,7 +85,7 @@ export default function TranscriptionPanel({ transcription, segments, currentTim
               gap: 6,
               cursor: 'pointer',
               fontSize: '0.85rem',
-              color: viewMode === 'timestamps' ? 'var(--accent)' : 'var(--text-secondary)',
+              color: viewMode === 'timestamps' ? 'var(--accent-ink)' : 'var(--text-secondary)',
             }}>
               <input
                 type="radio"
